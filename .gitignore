@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+*.o
+*.obj
+*.exp
+*.lib
+*.dll
+*.pyd
+*.so
+*.exe
+results/*.png
+results/*.csv
+.pytest_cache/
