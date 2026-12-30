@@ -15,3 +15,4 @@ dist/
 results/*.png
 results/*.csv
 .pytest_cache/
+learn/

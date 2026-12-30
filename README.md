@@ -1,6 +1,33 @@
 # FlashAttention-Style Tiled Attention Kernel
 
-Progressive CUDA implementation and performance analysis of Scaled Dot-Product Attention on NVIDIA Ampere (`sm_86`, RTX 3050 Laptop GPU):
+How much GPU memory can we save by computing attention a tile at a time? This project implements the forward pass of dense, unmasked scaled dot-product attention in CUDA, with FP16 and FP32 inputs and PyTorch bindings.
+
+## Benchmark results
+
+At **4,096 tokens**, the 64×32 tiled kernel cut extra peak allocation from **2,056 MiB to 8 MiB** and ran **4.13× faster** than naive CUDA. PyTorch's built-in scaled dot-product attention (SDPA) was **12.78× faster** than the tiled kernel in the same run.
+
+![FP16 results from 128 to 4,096 tokens. Naive CUDA allocation grows roughly quadratically while tiled allocation grows linearly. Tiled CUDA beats naive CUDA in latency at all five lengths.](docs/attention-scaling.png)
+
+The table shows the longest sequence on an NVIDIA GeForce RTX 3050 Laptop GPU (Ampere, `sm_86`), with FP16 inputs, batch size 2, 8 heads and head dimension 64.
+
+| Implementation | CUDA event time (ms) | End-to-end (ms) | Extra peak (MiB) |
+| --- | ---: | ---: | ---: |
+| PyTorch naive | 47.25 | 49.01 | 1,032 |
+| Naive CUDA | 558.18 | 587.86 | 2,056 |
+| Fused CUDA | 1,511.43 | 1,511.86 | 8 |
+| Tiled CUDA 32×32 | 169.96 | 160.32 | 8 |
+| **Tiled CUDA 64×32** | **135.03** | **135.87** | **8** |
+| PyTorch SDPA | 10.56 | 13.19 | 8 |
+
+**Where did the 2,048 MiB go?** Naive CUDA stores both scores and probabilities in FP32. Each needs `2 × 8 × 4096² × 4 bytes = 1,024 MiB`. Online softmax lets the fused and tiled kernels discard scores as they go. The remaining 8 MiB is the FP16 output. Doubling the sequence from 2,048 to 4,096 tokens doubles tiled output storage while quadrupling the number of query–key pairs.
+
+**Why tile after fusion?** The fused kernel processes one query row per block. The tiled kernel shares a block of keys and values across query rows. At this shape, 64×32 tiling ran **11.19× faster** than fusion alone with the same extra allocation. Its maximum absolute error was **6.10 × 10⁻⁵** against FP32 SDPA rounded to FP16.
+
+[Full FP16 and FP32 results (CSV)](docs/benchmark_all.csv) · [Measurement code](benchmarks/bench_all.py) · [Correctness tests](tests/test_correctness.py)
+
+The chart and table summarize one saved run. At 4,096 tokens the benchmark uses two warm-ups, six CUDA-event iterations and three separately timed, synchronized wall-clock iterations. Extra peak is the increase in PyTorch-allocated memory during one call, including its output, rounded here to the nearest MiB. The script leaves SDPA backend selection to PyTorch. Run steps 5–6 below to generate fresh results under `results/`.
+
+## Implementation roadmap
 
 1. **Phase 01 — Foundation**: [docs/design.md](docs/design.md)
 2. **Phase 02 — PyTorch Baseline**: [src/python/baseline.py](src/python/baseline.py), [benchmarks/bench_pytorch.py](benchmarks/bench_pytorch.py)
@@ -16,6 +43,7 @@ Open **Developer PowerShell for VS** (so `cl.exe` is on `PATH` for `nvcc`), `cd`
 
 ```powershell
 # 1. Install dependencies into .venv
+# On a fresh checkout, create the environment first with uv venv .venv
 uv pip install --python .venv\Scripts\python.exe torch --index-url https://download.pytorch.org/whl/cu126
 uv pip install --python .venv\Scripts\python.exe numpy pytest matplotlib tabulate setuptools wheel ninja
 
